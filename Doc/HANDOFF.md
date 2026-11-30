@@ -36,15 +36,18 @@
 
 ## 3. 배포 구조 & 방법 (자가호스트 = 주력)
 
-**서버:** `220.95.232.202`, 계정 `hduser`. SSH 키 없음 → **paramiko로 tar 업로드 + sudo(stdin 비번)**.
+**서버:** `220.95.232.202`, 계정 `hduser`. **SSH는 키 인증 전용(2026-11-30 전환, 비밀번호 로그인 차단)** → paramiko(`key_filename=~/.ssh/kweather_sts_ed25519`)로 tar 업로드 + sudo(stdin 비번 — sudo는 여전히 hduser 비번 필요).
+- 배포 키: 운영 PC `C:\Users\<user>\.ssh\kweather_sts_ed25519`(공개키 코멘트 `kweather-sts-deploy`, hduser `authorized_keys` 등록). 다른 PC에서 배포하려면 그 PC의 공개키를 기존 키 세션으로 `authorized_keys`에 추가.
+- 예외: `koper` 계정만 키 등록 전까지 비밀번호 허용(`/etc/ssh/sshd_config` 끝 `Match User koper`). 원본 백업 `/etc/ssh/sshd_config.bak-20261130`.
+- 접속 예: `ssh -i ~/.ssh/kweather_sts_ed25519 hduser@220.95.232.202`
 앱 경로: `/opt/kweather/{backend(.venv py3.11, .env), frontend/dist, backups, maint}`.
 
 **배포 패턴(이 세션에서 반복 사용):**
 1. (백엔드 변경) `report.py` 등 파일을 sftp로 `/opt/kweather/backend/...`에 put → `systemctl restart kweather`.
 2. (프론트 변경) 로컬 `cd frontend && npm run build` → `dist`를 tar로 묶어 `/opt/kweather/frontend/dist`에 풀기(`rm -rf dist/assets` 후 전개) → nginx가 즉시 서빙(재시작 불필요).
-3. 비번은 `$env:STS_PW`로 전달(스크립트에 하드코딩 금지). 임시 스크립트 파일명은 `_*.py`/`_cm.txt` (.gitignore됨 — `git add -A` 금지, 한 번 실수로 `_cm.txt` 커밋된 적 있음).
+3. SSH 접속은 키, sudo 비번만 `$env:STS_PW`로 전달(스크립트에 하드코딩 금지). 임시 스크립트 파일명은 `_*.py`/`_cm.txt` (.gitignore됨 — `git add -A` 금지, 한 번 실수로 `_cm.txt` 커밋된 적 있음).
 
-**SSH 차단 주의(이 세션 실제 발생):** 연결 재시도를 빠르게 반복하면 서버 **fail2ban이 내 공인 IP를 SSH(22)만 차단**(웹 443은 정상). 해제는 서버 콘솔/다른 IP에서 `sudo fail2ban-client set sshd unbanip <IP>`. 재시도는 60초 간격 이상으로, 빠른 연타 금지.
+**SSH 차단 주의:** 과거 SSH(22)만 일시 차단된 적이 있으나 당시엔 fail2ban이 없었음(상위망 제한 추정) — 빠른 연타 금지. **2026-11-30 fail2ban 설치**: sshd(10분 5회 실패→1시간), recidive(1일 3회→1주), `ignoreip`에 운영 PC IP(211.219.114.30, 49.167.31.233 — IP 바뀌면 `/etc/fail2ban/jail.local`에 추가). 해제: `sudo fail2ban-client set sshd unbanip <IP>`.
 
 **검증 방법(필수 습관):**
 - 배포 후 라이브 번들 확인: `curl -s -k https://localhost/ -H 'Host: sts.kweather.co.kr' | grep index-*.js`.
@@ -119,7 +122,8 @@
 
 | 항목 | 위치 |
 |------|------|
-| 서버 SSH(hduser 비번) | 운영자 보관 · 배포 시 `$env:STS_PW`로 주입 |
+| 서버 SSH | 키 인증 전용(`~/.ssh/kweather_sts_ed25519`, 운영 PC 보관·저장소 커밋 금지) |
+| hduser 비번(sudo용) | 운영자 보관 · 배포 시 `$env:STS_PW`로 주입 |
 | data.go.kr 서비스키 | 서버 DB appsettings(`KMA_API_KEY`) — 깃·로그 금지 |
 | Supabase/Vercel/Kakao 키 | 어시스턴트 로컬 메모리(`kweather-dashboard.md`) · Vercel env |
 | DB 접속 | 서버 `/opt/kweather/backend/.env` (`DATABASE_URL`) |
@@ -170,7 +174,7 @@
 ---
 
 ### 빠른 참조
-- 자가호스트 배포: 로컬 빌드 → paramiko tar 업로드 → (백엔드)`systemctl restart kweather` / (프론트)dist 교체. 비번 `$env:STS_PW`.
+- 자가호스트 배포: 로컬 빌드 → paramiko tar 업로드 → (백엔드)`systemctl restart kweather` / (프론트)dist 교체. SSH는 키(`kweather_sts_ed25519`), sudo 비번 `$env:STS_PW`.
 - PDF 검증: fitz로 PNG 렌더 + pypdf 텍스트 추출.
 - 데모 미리보기: `localStorage 'kw_api_key'='demo-key'` 후 preview.
 - 상세 운영지식은 어시스턴트 메모리 `kweather-dashboard.md`(자동 로드)에 누적되어 있음.
